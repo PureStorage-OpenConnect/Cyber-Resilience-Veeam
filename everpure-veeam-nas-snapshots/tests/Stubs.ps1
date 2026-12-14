@@ -56,7 +56,7 @@ function New-EvpMockResponder {
 	return {
 		param($request)
 		$uri = [uri]::UnescapeDataString($request.Uri)
-		Add-CallLogEntry -Path $logPath -Entry ([ordered]@{ Method = $request.Method; Uri = $uri; Body = $request.Body; Headers = @($request.Headers.Keys) })
+		Add-CallLogEntry -Path $logPath -Entry ([ordered]@{ Method = $request.Method; Uri = $uri; Body = $request.Body; Headers = @($request.Headers.Keys); ApiVersion = $(if ($request.Headers) { $request.Headers['x-api-version'] }) })
 		foreach ($key in $routesCopy.Keys) {
 			$method, $pattern = $key -split ' ', 2
 			if ($request.Method -ne $method) { continue }

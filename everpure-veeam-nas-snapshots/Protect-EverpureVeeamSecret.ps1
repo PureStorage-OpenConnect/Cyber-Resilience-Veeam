@@ -250,7 +250,7 @@ foreach ($t in $targets) {
 					} catch { Write-Warning $_.Exception.Message }
 				}
 			} else {
-				$config = [ordered]@{ Veeam = [ordered]@{ Backend = 'PowerShell'; Server = $VBRServer; Port = 9419; User = $VBRUser; PasswordFile = $t.Path; Tls = $Tls; ForceAcceptTlsCertificate = $true; ApiVersion = '1.3-rev2'; AcknowledgeRestDefect = $false } }
+				$config = [ordered]@{ Veeam = [ordered]@{ Backend = 'PowerShell'; Server = $VBRServer; Port = 9419; User = $VBRUser; PasswordFile = $t.Path; Tls = $Tls; ForceAcceptTlsCertificate = $true; ApiVersion = 'auto'; AcknowledgeRestDefect = $false } }
 				if (-not (Test-EvpVeeamModule)) { $config.Veeam.Backend = 'Rest' }
 				$session = Connect-EvpVeeam -Config $config -Platform $platform
 				$shares = Get-EvpVeeamShares -Session $session

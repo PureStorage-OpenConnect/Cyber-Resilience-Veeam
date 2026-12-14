@@ -99,7 +99,7 @@ try {
 
 	$logDirectory = $config.Logging.Directory
 	if (-not $logDirectory) { $logDirectory = Get-EvpDefaultLogDirectory -Platform $platform -InstallRoot (Get-EvpModuleRoot) -ConfigDirectory $config.ConfigDirectory }
-	$null = Start-EvpLog -LogDirectory $logDirectory -ProfileName $config.ProfileName -Phase $Phase -RetentionDays $config.Logging.RetentionDays
+	$null = Start-EvpLog -LogDirectory $logDirectory -ProfileName $config.ProfileName -Phase $Phase -RetentionDays $config.Logging.RetentionDays -Platform $platform
 	$logStarted = $true
 	Initialize-EvpEnvironment -Platform $platform -WritableDirectory $logDirectory
 

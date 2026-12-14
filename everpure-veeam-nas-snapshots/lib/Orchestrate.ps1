@@ -179,7 +179,7 @@ function Invoke-EvpPrePhase {
 		$orphans = @(Get-EvpOrphanSources -State $state -Config $Config -Plan $plan)
 		$orphanResult = Invoke-EvpOrphanCleanup -Config $Config -Platform $Platform -Orphans $orphans -Plan $plan -Cutoff $cutoff -WhatIf:$WhatIfPreference
 		$sweepFailed += $orphanResult.Failed + $orphanResult.Unreachable
-		Save-EvpState -Path $statePath -Config $Config -Job $job -Shares $plan.Shares -Sources (@(Get-EvpPlanSources -Plan $plan) + @($orphanResult.Remaining)) -WhatIf:$WhatIfPreference
+		Save-EvpState -Path $statePath -Config $Config -Job $job -Shares $plan.Shares -Sources (@(Get-EvpPlanSources -Plan $plan) + @($orphanResult.Remaining)) -Platform $Platform -WhatIf:$WhatIfPreference
 
 		Write-Host ''
 		$protected = @($resolved | Where-Object { $_.Applied })
@@ -342,7 +342,7 @@ function Invoke-EvpPostPhase {
 		$orphanResult = Invoke-EvpOrphanCleanup -Config $Config -Platform $Platform -Orphans $orphans -Plan $plan -Cutoff $keepCutoff -WhatIf:$WhatIfPreference
 		$destroyed += $orphanResult.Destroyed; $matched += $orphanResult.Destroyed; $failed += $orphanResult.Failed; $arrayProblems = @($plan.Unmapped).Count + $orphanResult.Unreachable
 		$keptShares = @($plan.Shares) + @($state.Shares | Where-Object { $_ -and $_.VeeamPath -in @($plan.Unmapped | ForEach-Object { $_.Share.VeeamPath }) })
-		Save-EvpState -Path $statePath -Config $Config -Job $job -Shares $keptShares -Sources (@(Get-EvpPlanSources -Plan $plan) + @($orphanResult.Remaining)) -WhatIf:$WhatIfPreference
+		Save-EvpState -Path $statePath -Config $Config -Job $job -Shares $keptShares -Sources (@(Get-EvpPlanSources -Plan $plan) + @($orphanResult.Remaining)) -Platform $Platform -WhatIf:$WhatIfPreference
 
 		Write-Host ''
 		if ($matched -gt 0) {

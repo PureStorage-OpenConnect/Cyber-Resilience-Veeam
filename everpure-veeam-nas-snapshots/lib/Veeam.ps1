@@ -8,15 +8,63 @@
 	              module is available to job scripts. Sets the real "backup from a storage
 	              snapshot at this path" mode (internal ThirdParty).
 	  Rest        Veeam REST API v1 on port 9419. The only interface available to job scripts on
-	              the Veeam Software Appliance. Refuses the defective builds 13.0/13.1 (see the
-	              README) unless Veeam.AcknowledgeRestDefect is set. Kept so the appliance works
-	              the day Veeam ships the fix.
+	              the Veeam Software Appliance. From 13.2 it sets the real mode as
+	              processingMode 'ExternalSnapshot' (API revision 1.3-rev3). Builds before 13.2
+	              have no REST value for that mode; their 'StorageSnapshot' silently reads the
+	              live share, so they are refused unless Veeam.AcknowledgeRestDefect is set.
 
 	The three operations the orchestration needs: list shares, point a share at a snapshot
 	path (failover off, mode enforced), and the same call with a sentinel path as the fail-safe.
 #>
 
 #region Session
+
+# Veeam 13.2.0.193 added the REST processingMode 'ExternalSnapshot' (internal ThirdParty) in API
+# revision 1.3-rev3. 'StorageSnapshot' still maps to an internal mode that ignores the snapshot
+# path, on every revision and build tested (13.1.1.18, 13.1.2.57, 13.2.0.193).
+$script:EvpVeeamRestFixedBuild = [version]'13.2'
+$script:EvpVeeamRestFixedApi = '1.3-rev3'
+$script:EvpVeeamRestLoginApi = '1.3-rev2'
+
+function ConvertTo-EvpVeeamApiRank {
+	<# Turns a Veeam REST revision such as '1.3-rev3' into a comparable [version] (1.3.3). #>
+	[CmdletBinding()]
+	[OutputType([version])]
+	param([Parameter(Mandatory)] [string] $ApiVersion)
+	if ($ApiVersion -notmatch '^(\d+)\.(\d+)-rev(\d+)$') { throw "'$ApiVersion' is not a Veeam REST revision such as '1.3-rev3'." }
+	return [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+}
+
+function Resolve-EvpVeeamRestMode {
+	<#
+	.SYNOPSIS
+		Picks the REST revision and processingMode value for a Veeam build, or throws.
+	.OUTPUTS
+		@{ ApiVersion; SnapshotMode; Defective } where SnapshotMode is the REST value that means
+		"back up from the storage snapshot at this path".
+	#>
+	[CmdletBinding()]
+	[OutputType([hashtable])]
+	param(
+		[Parameter(Mandatory)] [string] $Build,
+		[Parameter(Mandatory)] [string] $ConfiguredApiVersion,
+		[bool] $AcknowledgeRestDefect = $false
+	)
+	$parsed = $null
+	$fixed = [version]::TryParse($Build, [ref]$parsed) -and $parsed -ge $script:EvpVeeamRestFixedBuild
+	if ($fixed) {
+		$api = if ($ConfiguredApiVersion -eq 'auto') { $script:EvpVeeamRestFixedApi } else { $ConfiguredApiVersion }
+		if ((ConvertTo-EvpVeeamApiRank $api) -lt (ConvertTo-EvpVeeamApiRank $script:EvpVeeamRestFixedApi)) {
+			throw "Veeam.ApiVersion is '$api', but Veeam build $Build only sets the storage snapshot mode through REST revision $($script:EvpVeeamRestFixedApi) or later ('StorageSnapshot' on older revisions silently reads the live share). Set Veeam.ApiVersion to 'auto' or remove it."
+		}
+		return @{ ApiVersion = $api; SnapshotMode = 'ExternalSnapshot'; Defective = $false }
+	}
+	if (-not $AcknowledgeRestDefect) {
+		throw "Veeam build $Build maps the REST processingMode 'StorageSnapshot' to the wrong internal mode, so a share repointed through REST silently reads the live share. Veeam fixed this in 13.2. Upgrade to 13.2 or later, use the PowerShell backend on a Windows server, or set Veeam.AcknowledgeRestDefect to true to proceed anyway at your own risk."
+	}
+	$api = if ($ConfiguredApiVersion -eq 'auto') { $script:EvpVeeamRestLoginApi } else { $ConfiguredApiVersion }
+	return @{ ApiVersion = $api; SnapshotMode = 'StorageSnapshot'; Defective = $true }
+}
 
 function Connect-EvpVeeam {
 	<#
@@ -275,10 +323,13 @@ function Connect-EvpVeeamRest {
 		Backend    = 'Rest'
 		Server     = $server
 		Port       = $Config.Veeam.Port
-		ApiVersion = $Config.Veeam.ApiVersion
-		Tls        = $Config.Veeam.Tls
-		Token      = $null
-		Build      = $null
+		# Login and serverInfo use a revision every 13.x build accepts; the session switches to
+		# the revision the build needs once the build is known.
+		ApiVersion   = $(if ($Config.Veeam.ApiVersion -eq 'auto') { $script:EvpVeeamRestLoginApi } else { $Config.Veeam.ApiVersion })
+		Tls          = $Config.Veeam.Tls
+		Token        = $null
+		Build        = $null
+		SnapshotMode = $null
 	}
 
 	Write-Host "Requesting a Veeam REST token from https://${server}:$($session.Port) as '$($credential.UserName)'..."
@@ -290,13 +341,30 @@ function Connect-EvpVeeamRest {
 
 	$info = Invoke-EvpVeeamRest -Session $session -Path '/api/v1/serverInfo'
 	$session.Build = [string]$info.buildVersion
-	Write-Host "Connected to Veeam REST API on '$server' (build $($session.Build), platform $($info.platform))."
-
-	# The fixed build is not known yet; widen or remove this gate once Veeam names it.
-	if ($session.Build -match '^13\.(0|1)\.' -and -not $Config.Veeam.AcknowledgeRestDefect) {
-		throw "Veeam build $($session.Build) maps the REST processingMode 'StorageSnapshot' to the wrong internal mode, so a share repointed through REST silently reads the live share. Use the PowerShell backend on a Windows server, or set Veeam.AcknowledgeRestDefect to true to proceed anyway at your own risk."
-	}
+	$mode = Resolve-EvpVeeamRestMode -Build $session.Build -ConfiguredApiVersion $Config.Veeam.ApiVersion -AcknowledgeRestDefect $Config.Veeam.AcknowledgeRestDefect
+	$session.ApiVersion = $mode.ApiVersion
+	$session.SnapshotMode = $mode.SnapshotMode
+	Write-Host "Connected to Veeam REST API on '$server' (build $($session.Build), platform $($info.platform), API $($session.ApiVersion), snapshot mode '$($session.SnapshotMode)')."
+	if ($mode.Defective) { Write-Warning "Veeam build $($session.Build) is defective (Veeam.AcknowledgeRestDefect is set): shares repointed through REST read the live share." }
 	return $session
+}
+
+function ConvertFrom-EvpVeeamRestMode {
+	<#
+	.SYNOPSIS
+		Maps a REST processingMode to the name the orchestration uses.
+	.DESCRIPTION
+		The session's SnapshotMode (the real "storage snapshot at this path" mode) becomes
+		'StorageSnapshot', as the PowerShell backend reports it. On 13.2 and later the REST value
+		'StorageSnapshot' is the defective mode that ignores the path; it becomes
+		'StorageSnapshotIgnoringPath', so verify flags it and the pre phase corrects it.
+	#>
+	[CmdletBinding()]
+	[OutputType([string])]
+	param([Parameter(Mandatory)] $Session, [AllowEmptyString()] [AllowNull()] [string] $Mode)
+	if ($Mode -and $Mode -eq $Session.SnapshotMode) { return 'StorageSnapshot' }
+	if ($Mode -eq 'StorageSnapshot') { return 'StorageSnapshotIgnoringPath' }
+	return $Mode
 }
 
 function Get-EvpVeeamSharesRest {
@@ -307,7 +375,7 @@ function Get-EvpVeeamSharesRest {
 		$protocol = switch ($s.type) { 'SMBShare' { 'SMB' } 'NFSShare' { 'NFS' } default { $null } }
 		if (-not $protocol) { continue }
 		$adv = $s.advancedSettings
-		ConvertTo-EvpShareRecord -Id $s.id -Path $s.path -Protocol $protocol -TypeName $s.type -ProcessingMode $adv.processingMode -FailoverEnabled $adv.directBackupFailoverEnabled -StorageSnapshotPath $adv.storageSnapshotPath -Raw $s
+		ConvertTo-EvpShareRecord -Id $s.id -Path $s.path -Protocol $protocol -TypeName $s.type -ProcessingMode (ConvertFrom-EvpVeeamRestMode -Session $Session -Mode $adv.processingMode) -FailoverEnabled $adv.directBackupFailoverEnabled -StorageSnapshotPath $adv.storageSnapshotPath -Raw $s
 	}
 	return @($records)
 }
@@ -334,9 +402,9 @@ function Set-EvpVeeamSnapshotPathRest {
 	$adv = $model.advancedSettings
 	$adv.storageSnapshotPath = $StorageSnapshotPath
 	$adv.directBackupFailoverEnabled = $Failover
-	if ($EnsureProcessingMode) { $adv.processingMode = 'StorageSnapshot' }
+	if ($EnsureProcessingMode) { $adv.processingMode = $Session.SnapshotMode }
 
-	Write-Host "Pointing $($Share.Protocol) share '$($Share.Path)' at '$StorageSnapshotPath' (REST PUT, failover $(if ($Failover) { 'ON' } else { 'off' })$(if ($EnsureProcessingMode) { ', mode StorageSnapshot' }))..."
+	Write-Host "Pointing $($Share.Protocol) share '$($Share.Path)' at '$StorageSnapshotPath' (REST PUT, failover $(if ($Failover) { 'ON' } else { 'off' })$(if ($EnsureProcessingMode) { ", mode $($Session.SnapshotMode)" }))..."
 	if (-not $PSCmdlet.ShouldProcess($Share.Path, "PUT unstructuredDataServers storageSnapshotPath '$StorageSnapshotPath'")) { return $StorageSnapshotPath }
 
 	$save = Invoke-EvpVeeamRest -Session $Session -Method PUT -Path "/api/v1/inventory/unstructuredDataServers/$($Share.Id)" -Body $model

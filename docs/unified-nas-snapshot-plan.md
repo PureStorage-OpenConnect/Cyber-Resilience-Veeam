@@ -396,7 +396,9 @@ Deviations from the sketch in section 5, all deliberate:
   entry script re-imports the module with `-Force`.
 * The REST backend refuses Veeam builds `13.0.*` and `13.1.*` unless
   `Veeam.AcknowledgeRestDefect` is true. Widen or remove the gate once Veeam names the fixed
-  build.
+  build. **Update 2026-12-14:** Veeam fixed it in 13.2.0.193 as the new value `ExternalSnapshot`
+  in REST revision 1.3-rev3; `StorageSnapshot` stays defective. The gate now refuses every build
+  before 13.2 and every revision before 1.3-rev3.
 * All FlashBlade preconditions (snapshot directory enabled) are checked before the first
   snapshot is created, so a failing last source does not leave snapshots behind on the others.
 

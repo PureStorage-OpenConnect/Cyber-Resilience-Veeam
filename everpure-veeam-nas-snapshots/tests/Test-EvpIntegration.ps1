@@ -174,9 +174,21 @@ Write-TestSection 'Veeam adapter: REST backend'
 $state = New-LabState; Use-LabMock $state; Reset-Logs
 $restCfg = Get-EvpConfig -Path (New-LabConfigFile -Directory (Join-Path $tmp 'rest') -Backend 'Rest')
 Assert-Throws 'defective build refused' { Connect-EvpVeeam -Config $restCfg -Platform $platform 6>$null } 'silently reads the live share'
-$state.VeeamBuild = '13.2.0.100'
+$state.VeeamBuild = '13.1.2.57'
+Assert-Throws 'last 13.1 build refused too' { Connect-EvpVeeam -Config $restCfg -Platform $platform 6>$null } 'fixed this in 13\.2'
+$state.VeeamBuild = '13.2.0.193'
+Assert-Equal 'ApiVersion defaults to auto' $restCfg.Veeam.ApiVersion 'auto'
+Reset-Logs
 $rest = Connect-EvpVeeam -Config $restCfg -Platform $platform 6>$null
 Assert-Equal 'REST token obtained' $rest.Token 'vbr-token'
+Assert-Equal '13.2: API revision 1.3-rev3' $rest.ApiVersion '1.3-rev3'
+Assert-Equal '13.2: snapshot mode ExternalSnapshot' $rest.SnapshotMode 'ExternalSnapshot'
+Assert-Equal 'login with 1.3-rev2' ((Get-HttpCalls | Where-Object Uri -like '*oauth2/token').ApiVersion) '1.3-rev2'
+$pinnedOld = Get-EvpConfig -Path (New-LabConfigFile -Directory (Join-Path $tmp 'rest-rev2') -Backend 'Rest' -Overrides @{ Veeam = @{ ApiVersion = '1.3-rev2' } })
+Assert-Throws '13.2: pinned 1.3-rev2 refused' { Connect-EvpVeeam -Config $pinnedOld -Platform $platform 6>$null } "only sets the storage snapshot mode through REST revision 1\.3-rev3"
+$pinnedNew = Get-EvpConfig -Path (New-LabConfigFile -Directory (Join-Path $tmp 'rest-rev4') -Backend 'Rest' -Overrides @{ Veeam = @{ ApiVersion = '1.4-rev0' } })
+Assert-Equal '13.2: newer pinned revision kept' (Connect-EvpVeeam -Config $pinnedNew -Platform $platform 6>$null).ApiVersion '1.4-rev0'
+Assert-Throws 'malformed ApiVersion is a config error' { Get-EvpConfig -Path (New-LabConfigFile -Directory (Join-Path $tmp 'rest-badapi') -Backend 'Rest' -Overrides @{ Veeam = @{ ApiVersion = 'v1.3' } }) } "Veeam.ApiVersion must be 'auto'"
 Assert-True 'password grant form' (((Get-HttpCalls | Where-Object Uri -like '*oauth2/token').Body) -match '^grant_type=password&username=svc&password=')
 $shares = Get-EvpVeeamShares -Session $rest 6>$null
 Assert-Equal 'REST shares' $shares.Count 2
@@ -188,15 +200,23 @@ $put = Get-HttpCalls | Where-Object Method -eq 'PUT' | Select-Object -First 1
 Assert-Equal 'PUT path'           $put.Uri 'https://vbr:9419/api/v1/inventory/unstructuredDataServers/smb-1'
 Assert-Equal 'PUT snapshot path'  $put.Body.advancedSettings.storageSnapshotPath '\\192.0.2.10\finance-smb\.snapshot\x'
 Assert-Equal 'PUT failover off'   $put.Body.advancedSettings.directBackupFailoverEnabled 'False'
-Assert-Equal 'PUT mode'           $put.Body.advancedSettings.processingMode 'StorageSnapshot'
+Assert-Equal 'PUT mode'           $put.Body.advancedSettings.processingMode 'ExternalSnapshot'
+Assert-Equal 'PUT API revision'   $put.ApiVersion '1.3-rev3'
 Assert-Equal 'PUT round-trips id' $put.Body.id 'smb-1'
 Assert-True 'session polled to completion' (((Get-HttpCalls).Uri -join ' ') -match 'sessions/save-1')
+$reread = Find-EvpVeeamShare -Shares (Get-EvpVeeamShares -Session $rest 6>$null) -VeeamPath '\\192.0.2.10\finance-smb'
+Assert-Equal 'ExternalSnapshot reads back as StorageSnapshot' $reread.ProcessingMode 'StorageSnapshot'
+$state.VeeamShares[1].advancedSettings.processingMode = 'StorageSnapshot'
+$legacy = Find-EvpVeeamShare -Shares (Get-EvpVeeamShares -Session $rest 6>$null) -VeeamPath '192.0.2.20:/projects-nfs'
+Assert-Equal '13.2: REST StorageSnapshot is the mode that ignores the path' $legacy.ProcessingMode 'StorageSnapshotIgnoringPath'
 $state.VeeamSaveResult = 'Failed'
 Assert-Throws 'failed save session is an error' { Set-EvpVeeamStorageSnapshotPath -Session $rest -Share $smb -StorageSnapshotPath '\\s\x' 6>$null } 'failed to save share'
 $state.VeeamBuild = '13.1.1.18'
 $ackCfg = Get-EvpConfig -Path (New-LabConfigFile -Directory (Join-Path $tmp 'rest-ack') -Backend 'Rest' -Overrides @{ Veeam = @{ AcknowledgeRestDefect = $true } })
-$ack = Connect-EvpVeeam -Config $ackCfg -Platform $platform 6>$null
+$ack = Connect-EvpVeeam -Config $ackCfg -Platform $platform 6>$null 3>$null
 Assert-Equal 'acknowledged defect connects' $ack.Backend 'Rest'
+Assert-Equal 'acknowledged defect: old mode value' $ack.SnapshotMode 'StorageSnapshot'
+Assert-Equal 'acknowledged defect: API 1.3-rev2' $ack.ApiVersion '1.3-rev2'
 $loopback = Get-EvpConfig -Path (New-LabConfigFile -Directory (Join-Path $tmp 'rest-lo') -Backend 'Rest' -Overrides @{ Veeam = @{ Server = 'localhost' } })
 if ($platform.IsLinux) { Assert-Throws 'localhost refused on Linux' { Connect-EvpVeeam -Config $loopback -Platform $platform 6>$null } 'loopback' }
 else { Assert-Throws 'localhost refused on Linux (simulated)' { Connect-EvpVeeam -Config $loopback -Platform ([pscustomobject]@{ IsLinux = $true; IsWindows = $false; Identity = 'x'; Interactive = $false }) 6>$null } 'loopback' }
