@@ -7,6 +7,8 @@ declared as `ModuleVersion` in `EverpureVeeamNas.psd1` and printed at the start 
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16 <!-- style-check: ignore -->
+
 ### Added
 
 - **Veeam Software Appliance from Veeam 13.2.** On 13.2 and later the REST backend sets the
@@ -15,6 +17,8 @@ declared as `ModuleVersion` in `EverpureVeeamNas.psd1` and printed at the start 
   the fail-safe.
 - `Veeam.ApiVersion` accepts `auto`, now the default. It uses 1.3-rev3 on 13.2 and later and
   1.3-rev2 on earlier builds. `Protect-EverpureVeeamSecret.ps1` uses `auto` as well.
+- Tested on a Windows backup server with Veeam 13.2.0.193. The PowerShell backend needed no
+  change. File backup and file-to-tape jobs read from the snapshots, and the fail-safe holds.
 
 ### Changed
 

@@ -13,7 +13,7 @@ Veeam Backup & Replication automation and orchestration scripts for Everpure sto
 variables at the top before running it.
 
 Versions are per script, not per repository. A versioned script keeps its CHANGELOG in its
-folder, and its releases are tagged `<component>/v<version>`, for example `nas-snapshots/v1.1.0`
+folder, and its releases are tagged `<component>/v<version>`, for example `nas-snapshots/v1.2.0`
 for [everpure-veeam-nas-snapshots/](everpure-veeam-nas-snapshots/). `main` holds the latest
 release of every script; work in progress lives on `dev`.
 

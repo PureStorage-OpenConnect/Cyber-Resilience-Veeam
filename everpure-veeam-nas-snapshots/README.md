@@ -100,6 +100,11 @@ share's task ends with Success and no warning of its own. Only the pre-job scrip
 the end of the pre phase) show which shares were read live. `"None"` leaves the share as it is
 (`FailSafePath: false` in 1.0.0). The post phase disarms the shares the same way.
 
+A file-to-tape job on 13.2 first compares the live share with its last tape run. A share that
+has not changed since then is skipped and reported as Success with 0 files, even on the
+fail-safe path, because there is nothing new to write. A share that has changed fails as
+described above, and nothing is read from the live share in either case.
+
 **Why the post phase disarms the shares.** The fail-safe needs a working Veeam connection, so a
 pre phase that fails before it gets that far (Veeam unreachable, credentials expired, script
 killed by Veeam's timeout) cannot apply it. The post phase therefore points every share at a
@@ -158,7 +163,7 @@ pwsh -File .\Invoke-EverpureVeeamNasSnapshot.ps1 -Phase post -ConfigFile .\jobs\
 | | Windows backup server | Veeam Software Appliance |
 | --- | --- | --- |
 | Veeam access | `Veeam.Backup.PowerShell` cmdlets (`Backend: auto` picks it) | REST API on port 9419 |
-| Status | **Working.** Tested as LOCAL SYSTEM on 13.1.1.18 | **Working from 13.2.** Tested on 13.2.0.193, where `Veeam.ApiVersion` `auto` uses REST revision 1.3-rev3 and the processing mode `ExternalSnapshot`. Builds before 13.2 map the REST processing mode to the wrong internal mode, so the job silently reads the live share (Veeam case #08288368, fixed in 13.2, [forum thread](https://forums.veeam.com/viewtopic.php?f=30&t=104809)). The REST backend refuses those builds; set `Veeam.AcknowledgeRestDefect` only to test. |
+| Status | **Working.** Tested as LOCAL SYSTEM on 13.1.1.18 and 13.2.0.193 | **Working from 13.2.** Tested on 13.2.0.193, where `Veeam.ApiVersion` `auto` uses REST revision 1.3-rev3 and the processing mode `ExternalSnapshot`. Builds before 13.2 map the REST processing mode to the wrong internal mode, so the job silently reads the live share (Veeam case #08288368, fixed in 13.2, [forum thread](https://forums.veeam.com/viewtopic.php?f=30&t=104809)). The REST backend refuses those builds; set `Veeam.AcknowledgeRestDefect` only to test. |
 | Veeam identity | Implicit (job runs as the Veeam service, LOCAL SYSTEM). Optional `Veeam.User` + `Veeam.PasswordFile` if the implicit connection is refused | Local Veeam user flagged as service account, MFA off, `Veeam.User` + `Veeam.PasswordFile` required |
 | Veeam address | `localhost` | FQDN or LAN address (loopback is firewalled for job scripts) |
 | Secrets | DPAPI LocalMachine + ACL restricted to SYSTEM and Administrators | Plain file, mode 0640, group `veeam-grp-data` |
