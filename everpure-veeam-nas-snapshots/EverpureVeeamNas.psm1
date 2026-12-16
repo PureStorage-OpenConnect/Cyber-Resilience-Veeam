@@ -64,6 +64,7 @@ Export-ModuleMember -Function @(
 	# Common
 	'Get-EvpPlatform', 'Initialize-EvpEnvironment', 'Get-EvpConfig', 'Read-EvpArraysFile', 'Add-EvpArraysFileEntry','New-EvpShareRecord', 'ConvertTo-EvpMilliseconds',
 	'Get-EvpShareProtocol', 'Split-EvpSharePath', 'Get-EvpNormalizedSharePath', 'Get-EvpStorageSnapshotPath',
+	'Test-EvpDirectoryWritable', 'Initialize-EvpSharedDirectory', 'Set-EvpSharedFileMode',
 	'Get-EvpTimestamp', 'Get-EvpDefaultSnapshotTag', 'New-EvpSnapshotName', 'Get-EvpSnapshotMatchPattern', 'Get-EvpSnapshotTimestamp', 'Get-EvpSentinelDirectoryName',
 	# Secrets
 	'ConvertFrom-EvpSecureString', 'Assert-EvpSecretWriter', 'Protect-EvpSecret', 'Unprotect-EvpSecret', 'Test-EvpSecretFile',

@@ -227,7 +227,7 @@ closed by the probe runs on 2026-10-16.
   Windows backup server, where the module is available to job scripts. `REST` for the
   appliance, enabled once Veeam exposes the `ThirdParty` mode in the REST enum. Until then the
   appliance can run the array side (snapshot create/destroy, sweep) but not the repoint.
-  Reported 2026-10-19 as Veeam case #08278019 (best effort, lab) and in the R&D forum:
+  Reported 2026-10-19 to Veeam support and in the R&D forum:
   <https://forums.veeam.com/viewtopic.php?f=30&t=104809>.
 * Lab shares verified on 2026-10-16: on FA, `192.0.2.10` is the realm VIP
   `realm-a::file-vip`; `finance-smb` maps to `fs01:finance-smb`,
@@ -396,7 +396,9 @@ Deviations from the sketch in section 5, all deliberate:
   entry script re-imports the module with `-Force`.
 * The REST backend refuses Veeam builds `13.0.*` and `13.1.*` unless
   `Veeam.AcknowledgeRestDefect` is true. Widen or remove the gate once Veeam names the fixed
-  build.
+  build. **Update 2026-12-14:** Veeam fixed it in 13.2.0.193 as the new value `ExternalSnapshot`
+  in REST revision 1.3-rev3; `StorageSnapshot` stays defective. The gate now refuses every build
+  before 13.2 and every revision before 1.3-rev3.
 * All FlashBlade preconditions (snapshot directory enabled) are checked before the first
   snapshot is created, so a failing last source does not leave snapshots behind on the others.
 

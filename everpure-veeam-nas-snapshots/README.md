@@ -1,4 +1,4 @@
-# Everpure NAS backup from snapshot for Veeam Backup & Replication 13.1
+# Everpure NAS backup from snapshot for Veeam Backup & Replication 13.1 and 13.2
 
 One PowerShell 7 code base that lets a Veeam file backup job or file-to-tape job read
 FlashArray File and FlashBlade shares (SMB and NFS) from storage snapshots instead of the live
@@ -100,6 +100,11 @@ share's task ends with Success and no warning of its own. Only the pre-job scrip
 the end of the pre phase) show which shares were read live. `"None"` leaves the share as it is
 (`FailSafePath: false` in 1.0.0). The post phase disarms the shares the same way.
 
+A file-to-tape job on 13.2 first compares the live share with its last tape run. A share that
+has not changed since then is skipped and reported as Success with 0 files, even on the
+fail-safe path, because there is nothing new to write. A share that has changed fails as
+described above, and nothing is read from the live share in either case.
+
 **Why the post phase disarms the shares.** The fail-safe needs a working Veeam connection, so a
 pre phase that fails before it gets that far (Veeam unreachable, credentials expired, script
 killed by Veeam's timeout) cannot apply it. The post phase therefore points every share at a
@@ -158,12 +163,12 @@ pwsh -File .\Invoke-EverpureVeeamNasSnapshot.ps1 -Phase post -ConfigFile .\jobs\
 | | Windows backup server | Veeam Software Appliance |
 | --- | --- | --- |
 | Veeam access | `Veeam.Backup.PowerShell` cmdlets (`Backend: auto` picks it) | REST API on port 9419 |
-| Status | **Working.** Tested as LOCAL SYSTEM on 13.1.1.18 | **Blocked by Veeam.** 13.1.1.x maps the REST processing mode to the wrong internal mode, so the job silently reads the live share (Veeam case #08278019, [forum thread](https://forums.veeam.com/viewtopic.php?f=30&t=104809)). The REST backend refuses those builds; set `Veeam.AcknowledgeRestDefect` only to test. |
+| Status | **Working.** Tested as LOCAL SYSTEM on 13.1.1.18 and 13.2.0.193 | **Working from 13.2.** Tested on 13.2.0.193, where `Veeam.ApiVersion` `auto` uses REST revision 1.3-rev3 and the processing mode `ExternalSnapshot`. Builds before 13.2 map the REST processing mode to the wrong internal mode, so the job silently reads the live share (Veeam case #08288368, fixed in 13.2, [forum thread](https://forums.veeam.com/viewtopic.php?f=30&t=104809)). The REST backend refuses those builds; set `Veeam.AcknowledgeRestDefect` only to test. |
 | Veeam identity | Implicit (job runs as the Veeam service, LOCAL SYSTEM). Optional `Veeam.User` + `Veeam.PasswordFile` if the implicit connection is refused | Local Veeam user flagged as service account, MFA off, `Veeam.User` + `Veeam.PasswordFile` required |
 | Veeam address | `localhost` | FQDN or LAN address (loopback is firewalled for job scripts) |
 | Secrets | DPAPI LocalMachine + ACL restricted to SYSTEM and Administrators | Plain file, mode 0640, group `veeam-grp-data` |
 | Job script setting | Command line with arguments, or a generated wrapper | Generated wrapper only (no arguments, no environment) |
-| Logs | `<install>\log\<job>-<timestamp>-<phase>.log` | `/var/lib/veeam/scripts/sandbox/everpure-veeam-nas/log/` |
+| Logs | `<install>\log\<job>-<timestamp>-<phase>.log` | `/var/lib/veeam/scripts/sandbox/everpure-veeam-nas/log/`, writable for the job and for manual runs over SSH |
 
 Arrays are always reached through Purity REST 2.x with an API token. FlashArray and FlashBlade
 are detected automatically.
@@ -216,7 +221,7 @@ are detected automatically.
 
 ## Installation (Veeam Software Appliance)
 
-Only once Veeam ships the REST fix. Then generate the job files on a workstation, upload the
+Needs Veeam 13.2 or later. Generate the job files on a workstation, upload the
 folder to `/var/lib/veeam/scripts` through the console's Files node, store the tokens with
 `Protect-EverpureVeeamSecret.ps1` over SSH (mode 0640, group `veeam-grp-data`), set
 `Veeam.Server` to the appliance FQDN and `Veeam.User`/`Veeam.PasswordFile`, list the shares in
@@ -225,6 +230,16 @@ folder to `/var/lib/veeam/scripts` through the console's Files node, store the t
 verification there. The account that writes the file owns it and mode 0640 lets the owner read
 it back. Only the `chgrp veeam-grp-data` step needs root or membership in that group; the helper
 warns when it could not set the group, and without it the sandbox account cannot read the file.
+
+Leave `Veeam.ApiVersion` at `auto`. The appliance accepts the storage snapshot mode through REST
+only from revision 1.3-rev3, and a configuration that pins an older revision is refused on 13.2,
+because the old value `StorageSnapshot` still makes the job read the live share.
+
+The job scripts run as `veeam-usr-scriptexecutor` in a sandbox, a verify over SSH runs as your
+own account. Whichever runs first creates the log and state folders under
+`/var/lib/veeam/scripts/sandbox/everpure-veeam-nas` so that the other can write them too. Folders
+left by version 1.1.0 or earlier belong to one account only; the next job run repairs them, and a
+manual run that cannot write them stops with a message that names the folder and the fix.
 
 ## Snapshot naming
 

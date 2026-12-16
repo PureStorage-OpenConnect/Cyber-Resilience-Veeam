@@ -65,6 +65,98 @@ function Get-EvpPlatform {
 	}
 }
 
+# On the appliance the job script runs as veeam-usr-scriptexecutor, a manual run (verify, a dry
+# run) as the administrator. Both are members of this group and nothing else in common. The job
+# runs in a user namespace with only its own uid and gid 412 mapped: it can read files of this
+# group (the kernel keeps the supplementary groups) but cannot chgrp anything to it.
+$script:EvpSharedGroup = 'veeam-grp-data'
+
+function Test-EvpDirectoryWritable {
+	<# True when this account can create a file in Path. #>
+	[CmdletBinding()]
+	[OutputType([bool])]
+	param([Parameter(Mandatory)] [string] $Path)
+	$probe = Join-Path $Path (".evp-write-test-{0}" -f [guid]::NewGuid().ToString('N'))
+	try {
+		[System.IO.File]::WriteAllBytes($probe, [byte[]]@())
+		[System.IO.File]::Delete($probe)
+		return $true
+	} catch { return $false }
+}
+
+function Set-EvpSharedFileMode {
+	<#
+	.SYNOPSIS
+		On the appliance, makes a transcript or state file readable for the other account (0644).
+	.DESCRIPTION
+		The other account only reads these files; replacing the state file needs write access to
+		the folder, not the file. Nothing in them is secret, and the sandbox root above them is
+		0770 veeam-usr-vbr:veeam-grp-data. Elsewhere nothing changes.
+	#>
+	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+		Justification = 'Permission housekeeping on a file this run just wrote.')]
+	[CmdletBinding()]
+	param([Parameter(Mandatory)] [string] $Path, [Parameter(Mandatory)] $Platform)
+	if (-not $Platform.InSandbox) { return }
+	& chmod 0644 $Path 2>$null
+	if ($LASTEXITCODE -ne 0) { Write-Verbose "chmod 0644 '$Path' failed (exit code $LASTEXITCODE)." }
+}
+
+function Initialize-EvpSharedDirectory {
+	<#
+	.SYNOPSIS
+		Creates a log or state directory that every account running these scripts can write.
+	.DESCRIPTION
+		On the appliance each level below the sandbox root that this account owns becomes group
+		veeam-grp-data with mode 2770 (setgid, so whatever the job creates inside keeps the
+		group). The job itself cannot chgrp (see $script:EvpSharedGroup); a level it created
+		keeps its own group and gets mode 0777 instead, which only members of veeam-grp-data can
+		reach through the 0770 sandbox root. Without this, whichever account ran first (a manual
+		verify with umask 077, or the job) creates a folder the other cannot write, and the next
+		run fails before its transcript starts. Elsewhere the directory is just created.
+	.OUTPUTS
+		Nothing. Throws when the directory stays unwritable, naming the owner and the fix.
+	#>
+	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+		Justification = 'Creates the log and state folders; -WhatIf runs need them as much as real ones.')]
+	[CmdletBinding()]
+	param([Parameter(Mandatory)] [string] $Path, [Parameter(Mandatory)] $Platform)
+	$root = $Platform.SandboxRoot.TrimEnd('/')
+	$full = $Path.TrimEnd('/')
+	$top = if ($Platform.InSandbox -and $full.StartsWith("$root/", [StringComparison]::Ordinal)) { "$root/$($full.Substring($root.Length + 1).Split('/')[0])" } else { $Path }
+	$hint = "Another account created it, probably with an earlier version of these scripts; it holds only logs and the state cache. The next job run makes it writable again, or fix it once as root: chmod -R a+rwX '$top'"
+	# Test-Path throws too (PowerShell 7 on Unix) when a parent cannot be traversed.
+	try {
+		if (-not (Test-Path -LiteralPath $Path -PathType Container)) { New-Item -ItemType Directory -Path $Path -Force -WhatIf:$false -ErrorAction Stop | Out-Null }
+	} catch {
+		if ($_.Exception -is [System.UnauthorizedAccessException] -or $_.Exception.Message -match 'denied') {
+			throw "Directory '$Path' cannot be created by $($Platform.Identity): $($_.Exception.Message) $hint"
+		}
+		throw
+	}
+	if (-not $Platform.InSandbox) { return }
+	if ($full.StartsWith("$root/", [StringComparison]::Ordinal)) {
+		$myUid = ((& id -u 2>$null) -join '').Trim()
+		$myGid = ((& id -g 2>$null) -join '').Trim()
+		$current = $root
+		foreach ($level in $full.Substring($root.Length + 1).Split('/', [StringSplitOptions]::RemoveEmptyEntries)) {
+			$current = "$current/$level"
+			$owner = ((& stat -c '%u %g' $current 2>$null) -join '').Trim()
+			if ($LASTEXITCODE -ne 0 -or -not $owner) { $owner = ((& stat -f '%u %g' $current 2>$null) -join '').Trim() }
+			$uid, $gid = $owner -split ' '
+			# Only the owner can change group and mode; a level owned by the other account was
+			# made shareable by the run that created it.
+			if ($uid -ne $myUid) { continue }
+			& chgrp $script:EvpSharedGroup $current 2>$null
+			if ($LASTEXITCODE -eq 0 -or $gid -ne $myGid) { & chmod 2770 $current 2>$null }
+			else { & chmod 0777 $current 2>$null }
+		}
+	}
+	if (-not (Test-EvpDirectoryWritable -Path $Path)) {
+		throw "Directory '$Path' ($(Get-EvpUnixFileMode -Path $Path)) is not writable for $($Platform.Identity). $hint"
+	}
+}
+
 function Initialize-EvpEnvironment {
 	<#
 	.SYNOPSIS
@@ -174,6 +266,11 @@ function Get-EvpConfig {
 	$port = Get-EvpProperty $v 'Port'
 	$force = Get-EvpProperty $v 'ForceAcceptTlsCertificate'
 	$ack = Get-EvpProperty $v 'AcknowledgeRestDefect'
+	$apiVersion = ([string](Get-EvpProperty $v 'ApiVersion')).Trim()
+	if (-not $apiVersion) { $apiVersion = 'auto' }
+	if ($apiVersion -ne 'auto' -and $apiVersion -notmatch '^\d+\.\d+-rev\d+$') {
+		$problems.Add("Veeam.ApiVersion must be 'auto' or a Veeam REST revision such as '1.3-rev3' (got '$apiVersion').")
+	}
 	$jobId = ([string](Get-EvpProperty $v 'JobId')).Trim()
 	if ($jobId -and $jobId -notmatch '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$') {
 		$problems.Add("Veeam.JobId must be the job's GUID as shown by Get-VBRUnstructuredBackupJob or the REST API, or empty (got '$jobId').")
@@ -186,7 +283,7 @@ function Get-EvpConfig {
 		PasswordFile              = $veeamPasswordFile
 		Tls                       = $tls
 		ForceAcceptTlsCertificate = if ($null -ne $force) { [bool]$force } else { $true }
-		ApiVersion                = if (Get-EvpProperty $v 'ApiVersion') { [string](Get-EvpProperty $v 'ApiVersion') } else { '1.3-rev2' }
+		ApiVersion                = $apiVersion
 		AcknowledgeRestDefect     = if ($null -ne $ack) { [bool]$ack } else { $false }
 		JobId                     = $jobId.ToLowerInvariant()
 		# Not a file setting: -NoJobGuard turns it off for one run and keeps JobId, which also

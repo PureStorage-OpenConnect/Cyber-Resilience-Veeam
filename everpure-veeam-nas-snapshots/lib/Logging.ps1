@@ -46,18 +46,22 @@ function Start-EvpLog {
 		[Parameter(Mandatory)] [string] $LogDirectory,
 		[Parameter(Mandatory)] [string] $ProfileName,
 		[Parameter(Mandatory)] [ValidateSet('pre', 'post', 'verify')] [string] $Phase,
-		[int] $RetentionDays = 30
+		[int] $RetentionDays = 30,
+		# From Get-EvpPlatform. On the appliance the folder is made writable for every account.
+		$Platform
 	)
 
 	# -WhatIf:$false throughout: on PowerShell 7.6 the caller's -WhatIf reaches these cmdlets
 	# through the module boundary, and a dry run without a transcript is a dry run nobody can
 	# read afterwards. Housekeeping is never part of what -WhatIf describes.
-	if (-not (Test-Path -LiteralPath $LogDirectory -PathType Container)) {
+	if ($Platform) { Initialize-EvpSharedDirectory -Path $LogDirectory -Platform $Platform }
+	elseif (-not (Test-Path -LiteralPath $LogDirectory -PathType Container)) {
 		New-Item -ItemType Directory -Path $LogDirectory -Force -WhatIf:$false | Out-Null
 	}
 	$logPath = Join-Path $LogDirectory ('{0}-{1}-{2}.log' -f $ProfileName, (Get-Date -Format 'yyyyMMddHHmmss'), $Phase)
 	try { Stop-Transcript -WhatIf:$false | Out-Null } catch { Write-Verbose 'No transcript was running.' }
 	Start-Transcript -Path $logPath -WhatIf:$false | Out-Null
+	if ($Platform) { Set-EvpSharedFileMode -Path $logPath -Platform $Platform }
 	Write-Host "Transcript: $logPath"
 
 	if ($RetentionDays -gt 0) {

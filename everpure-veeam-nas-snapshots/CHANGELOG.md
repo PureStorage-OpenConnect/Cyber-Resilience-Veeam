@@ -5,6 +5,41 @@ here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 scripts follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version is
 declared as `ModuleVersion` in `EverpureVeeamNas.psd1` and printed at the start of every run.
 
+## [Unreleased]
+
+## [1.2.0] - 2026-12-16 <!-- style-check: ignore -->
+
+### Added
+
+- **Veeam Software Appliance from Veeam 13.2.** On 13.2 and later the REST backend sets the
+  storage snapshot mode as `ExternalSnapshot` through REST revision 1.3-rev3, which Veeam added
+  in 13.2.0.193. Tested end to end on 13.2.0.193 with FlashArray SMB and NFS shares, including
+  the fail-safe.
+- `Veeam.ApiVersion` accepts `auto`, now the default. It uses 1.3-rev3 on 13.2 and later and
+  1.3-rev2 on earlier builds. `Protect-EverpureVeeamSecret.ps1` uses `auto` as well.
+- Tested on a Windows backup server with Veeam 13.2.0.193. The PowerShell backend needed no
+  change. File backup and file-to-tape jobs read from the snapshots, and the fail-safe holds.
+
+### Changed
+
+- The REST backend refuses every Veeam build before 13.2 unless `Veeam.AcknowledgeRestDefect` is
+  set. Before, it refused only 13.0 and 13.1, so 13.2 was accepted with the old mode value that
+  reads the live share. On 13.2 a pinned `Veeam.ApiVersion` older than 1.3-rev3 is refused,
+  because `StorageSnapshot` still ignores the snapshot path on every revision.
+- A share set to `StorageSnapshot` through REST on 13.2 shows as `StorageSnapshotIgnoringPath` in
+  the verify phase, and the pre phase corrects it.
+- The Veeam support case for the REST defect is cited only in the README, with its new number;
+  the error message of the REST backend and the configuration sample no longer name a case.
+
+### Fixed
+
+- On the appliance the log and state folders under the sandbox are writable for the job and for a
+  manual run over SSH alike. Before, whichever ran first created folders the other could not
+  write, and the next run stopped before its transcript started. A folder the job creates gets
+  mode 0777, because the sandbox does not let it change the group; the sandbox root above admits
+  only members of `veeam-grp-data`. Folders left by an earlier version are repaired by the next
+  job run, and a manual run that cannot write them names the folder and the fix.
+
 ## [1.1.0] - 2026-10-23 <!-- style-check: ignore -->
 
 ### Added

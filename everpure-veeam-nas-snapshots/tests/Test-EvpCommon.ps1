@@ -290,6 +290,67 @@ Assert-Equal 'default log dir on windows' (Get-EvpDefaultLogDirectory -Platform 
 Assert-Equal 'default log dir in sandbox' (Get-EvpDefaultLogDirectory -Platform ([pscustomobject]@{ IsWindows = $false; InSandbox = $true; SandboxRoot = '/var/lib/veeam/scripts/sandbox' }) -InstallRoot '/i' -ConfigDirectory '/c') '/var/lib/veeam/scripts/sandbox/everpure-veeam-nas/log'
 Assert-Equal 'default log dir elsewhere' (Get-EvpDefaultLogDirectory -Platform ([pscustomobject]@{ IsWindows = $false; InSandbox = $false; SandboxRoot = '/s' }) -InstallRoot '/i' -ConfigDirectory '/c') '/c/log'
 
+Write-TestSection 'Shared log and state folders on the appliance'
+if (Test-IsWindowsHost) { Write-TestSkipped 'shared folder modes' 'Unix modes only' }
+else {
+	function Get-TestMode([string] $Path) { $m = (& stat -c '%a' $Path 2>$null) -join ''; if ($LASTEXITCODE -ne 0 -or -not $m) { $m = ((& stat -f '%Mp%Lp' $Path) -join '').TrimStart('0') }; $m }
+	$module = Get-Module EverpureVeeamNas
+	$sbx = [pscustomobject]@{ IsWindows = $false; IsLinux = $true; InSandbox = $true; SandboxRoot = (Join-Path $tmp 'sandbox'); Identity = 'tester' }
+	New-Item -ItemType Directory -Path $sbx.SandboxRoot -Force | Out-Null
+
+	# Administrator: chgrp to the shared group works (here a group of the test user stands in).
+	$sharedGroup = ((& id -Gn) -split ' ' | Where-Object { $_ -ne ((& id -gn) -join '') } | Select-Object -First 1)
+	if (-not $sharedGroup) { $sharedGroup = (& id -gn) -join '' }
+	& $module { param($g) $script:EvpSharedGroup = $g } $sharedGroup
+	$sbxLog = "$($sbx.SandboxRoot)/everpure-veeam-nas/log"
+	$sbxLogPath = Start-EvpLog -LogDirectory $sbxLog -ProfileName 'job' -Phase 'verify' -RetentionDays 30 -Platform $sbx 6>$null
+	Stop-EvpLog
+	Assert-Equal 'admin: log folder setgid and group-writable' (Get-TestMode $sbxLog) '2770'
+	Assert-Equal 'admin: every level below the sandbox root too' (Get-TestMode "$($sbx.SandboxRoot)/everpure-veeam-nas") '2770'
+	Assert-True 'admin: sandbox root itself untouched' ((Get-TestMode $sbx.SandboxRoot) -notin '2770', '777')
+	Assert-Equal 'transcript readable for the other account' (Get-TestMode $sbxLogPath) '644'
+	# A folder an earlier version created with umask 077 is repaired by its owner.
+	$sbxState = "$($sbx.SandboxRoot)/everpure-veeam-nas/state"
+	New-Item -ItemType Directory -Path $sbxState -Force | Out-Null
+	& chmod 0700 $sbxState
+	$stateCfg = [pscustomobject]@{ ProfileName = 'job'; Veeam = [pscustomobject]@{ JobId = '' } }
+	Save-EvpState -Path "$sbxState/job.state.json" -Config $stateCfg -Shares @() -Sources @() -Platform $sbx 6>$null
+	Assert-Equal 'owner repairs a 0700 state folder' (Get-TestMode $sbxState) '2770'
+	Assert-Equal 'state file readable for the other account' (Get-TestMode "$sbxState/job.state.json") '644'
+
+	# Job in the sandbox: chgrp fails, so a folder it created with its own group becomes 0777.
+	& $module { $script:EvpSharedGroup = 'evp-no-such-group' }
+	$jobRoot = "$($sbx.SandboxRoot)/job-made"
+	Initialize-EvpSharedDirectory -Path "$jobRoot/log" -Platform $sbx
+	Assert-Equal 'job: own folder without chgrp becomes 0777' (Get-TestMode "$jobRoot/log") '777'
+	Assert-Equal 'job: parent level too' (Get-TestMode $jobRoot) '777'
+	# ...but a folder inheriting another group from a setgid parent keeps 2770.
+	$inherit = "$($sbx.SandboxRoot)/everpure-veeam-nas/inherited"
+	if ($sharedGroup -eq ((& id -gn) -join '')) { Write-TestSkipped 'job: folder with an inherited group gets 2770' 'the test user has no secondary group' }
+	else {
+		Initialize-EvpSharedDirectory -Path $inherit -Platform $sbx
+		Assert-Equal 'job: folder with an inherited group gets 2770' (Get-TestMode $inherit) '2770'
+	}
+	& $module { $script:EvpSharedGroup = 'veeam-grp-data' }
+
+	# Outside the sandbox root nothing is repaired, and an unwritable folder is a clear error.
+	$locked = Join-Path $tmp 'locked-log'
+	New-Item -ItemType Directory -Path $locked -Force | Out-Null
+	& chmod 0500 $locked
+	if ((& id -u) -eq '0') { Write-TestSkipped 'unwritable folder named with its fix' 'root writes anywhere' }
+	else { Assert-Throws 'unwritable folder named with its fix' { Initialize-EvpSharedDirectory -Path $locked -Platform $sbx } 'not writable for tester.*next job run' }
+	& chmod 0700 $locked
+	$noEntry = Join-Path $tmp 'no-entry'
+	New-Item -ItemType Directory -Path $noEntry -Force | Out-Null
+	& chmod 0000 $noEntry
+	if ((& id -u) -eq '0') { Write-TestSkipped 'untraversable parent named with its fix' 'root writes anywhere' }
+	else { Assert-Throws 'untraversable parent named with its fix' { Initialize-EvpSharedDirectory -Path "$noEntry/log" -Platform $sbx } 'cannot be created by tester.*next job run' }
+	& chmod 0700 $noEntry
+	$plain = Join-Path $tmp 'plain-log'
+	Initialize-EvpSharedDirectory -Path $plain -Platform ([pscustomobject]@{ IsWindows = $false; InSandbox = $false; SandboxRoot = $sbx.SandboxRoot; Identity = 'tester' })
+	Assert-True 'outside the appliance only created' ((Get-TestMode $plain) -notin '2770', '777')
+}
+
 Write-TestSection 'Version'
 $manifestPath = Join-Path $projectRoot 'EverpureVeeamNas.psd1'
 $manifest = Test-ModuleManifest -Path $manifestPath -ErrorAction Stop

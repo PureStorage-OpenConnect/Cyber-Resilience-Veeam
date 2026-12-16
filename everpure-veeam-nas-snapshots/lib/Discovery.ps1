@@ -486,7 +486,9 @@ function Save-EvpState {
 		[Parameter(Mandatory)] $Config,
 		$Job,
 		[Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Shares,
-		[Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Sources
+		[Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Sources,
+		# From Get-EvpPlatform. On the appliance the folder and file are made shareable.
+		$Platform
 	)
 	$doc = [ordered]@{
 		Version = 1
@@ -500,9 +502,11 @@ function Save-EvpState {
 	if (-not $PSCmdlet.ShouldProcess($Path, 'Write the state of this run')) { return }
 	try {
 		$dir = Split-Path -Parent $Path
-		if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force -WhatIf:$false | Out-Null }
+		if ($Platform) { Initialize-EvpSharedDirectory -Path $dir -Platform $Platform }
+		elseif (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force -WhatIf:$false | Out-Null }
 		$temp = "$Path.tmp"
 		[System.IO.File]::WriteAllText($temp, ($doc | ConvertTo-Json -Depth 6), [System.Text.UTF8Encoding]::new($false))
+		if ($Platform) { Set-EvpSharedFileMode -Path $temp -Platform $Platform }
 		[System.IO.File]::Move($temp, $Path, $true)
 		Write-Host "State of this run saved to '$Path'."
 	} catch { Write-Warning "Could not save the state to '$Path': $($_.Exception.Message)" }

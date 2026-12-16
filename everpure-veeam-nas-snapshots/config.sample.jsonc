@@ -46,9 +46,13 @@
 		// script hangs until Veeam's 15-minute timeout.
 		"ForceAcceptTlsCertificate": true,
 
-		// REST backend only. Veeam 13.1.1.x maps the REST processingMode to the wrong internal
-		// mode (Veeam case #08278019): the job silently reads the live share. The REST backend
-		// therefore refuses those builds. Set true only to test at your own risk.
+		// REST backend: API revision. "auto" (default) uses 1.3-rev3 on Veeam 13.2 and later,
+		// the first revision that can set the storage snapshot mode. A pinned revision older
+		// than 1.3-rev3 is refused on 13.2.
+		// "ApiVersion": "auto",
+
+		// REST backend only. It refuses Veeam builds before 13.2 because of a Veeam REST defect
+		// (see the README). Set true only to test at your own risk.
 		"AcknowledgeRestDefect": false
 	},
 

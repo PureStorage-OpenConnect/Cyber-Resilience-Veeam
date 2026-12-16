@@ -35,7 +35,7 @@
 	        without changing anything. Run it after installation and after every config change.
 
 	Runs unchanged on a Windows backup server (Veeam PowerShell cmdlets) and on the Veeam
-	Software Appliance (REST API, once Veeam ships the fix for case #08278019). All behaviour
+	Software Appliance (REST API, blocked by a Veeam defect, see the README). All behaviour
 	comes from the configuration file; the script itself is never edited.
 
 .PARAMETER Phase
@@ -99,7 +99,7 @@ try {
 
 	$logDirectory = $config.Logging.Directory
 	if (-not $logDirectory) { $logDirectory = Get-EvpDefaultLogDirectory -Platform $platform -InstallRoot (Get-EvpModuleRoot) -ConfigDirectory $config.ConfigDirectory }
-	$null = Start-EvpLog -LogDirectory $logDirectory -ProfileName $config.ProfileName -Phase $Phase -RetentionDays $config.Logging.RetentionDays
+	$null = Start-EvpLog -LogDirectory $logDirectory -ProfileName $config.ProfileName -Phase $Phase -RetentionDays $config.Logging.RetentionDays -Platform $platform
 	$logStarted = $true
 	Initialize-EvpEnvironment -Platform $platform -WritableDirectory $logDirectory
 
